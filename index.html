@@ -298,6 +298,20 @@ body.trancado .wrap{display:none}
 #raSld{height:56px; accent-color:var(--warn)}
 #raSld:disabled{opacity:.4}
 
+/* ---------- teste do sistema ---------- */
+.tsResumo{display:flex; gap:8px; flex-wrap:wrap; margin:14px 0 4px}
+.tsResumo span{font-family:var(--num); font-size:16px; font-weight:600; padding:6px 12px;
+  border-radius:10px; border:1px solid var(--rule); background:var(--panel-2)}
+.trow{display:grid; grid-template-columns:42px minmax(0,1fr) auto; gap:10px; align-items:start;
+  padding:11px 0; border-bottom:1px solid var(--rule-soft)}
+.trow code{font-family:var(--num); font-size:15px; font-weight:700; color:var(--ink-soft); padding-top:1px}
+.trow b{display:block; font-size:15px; font-weight:600}
+.trow small{display:block; color:var(--ink-soft); font-size:13.5px; line-height:1.35}
+.trow .cf{display:block; color:var(--ink); font-size:13.5px; margin-top:3px}
+.badge{font-size:12px; font-weight:700; padding:3px 10px; border-radius:999px; border:1px solid currentColor;
+  white-space:nowrap}
+.b-ok{color:var(--ok)} .b-av{color:var(--warn)} .b-fa{color:var(--signal)} .b-na{color:var(--ink-faint)}
+
 /* ---------- telas deitadas e computador (no fim, para valer sobre o resto) ---------- */
 @media (min-width:980px), (orientation:landscape) and (min-width:640px){
   .wrap{max-width:1180px; display:grid; grid-template-columns:minmax(0,470px) minmax(0,1fr);
@@ -607,6 +621,31 @@ body.trancado .wrap{display:none}
       </div>
       <p class="note" style="margin:10px 0 0">Soltar o dedo, sair do painel ou perder o Bluetooth
       zera o acelerador em meio segundo.</p>
+    </div>
+  </details>
+
+  <!-- Teste do sistema: so no programa que tem (o ver traz ts=1) -->
+  <details id="dTeste" style="display:none">
+    <summary>Teste do sistema</summary>
+    <div class="inner">
+      <p class="warnbox" style="margin:12px 0 10px">O teste <b>move o acelerador de ponta a ponta</b>.
+      Faça com o <b>motor desligado</b> (só a chave ligada) ou com as <b>rodas de tração levantadas</b>,
+      e com o pedal solto. Se a roda girar ou o freio for acionado, ele para na hora e fecha o acelerador.</p>
+      <label class="lem2"><input type="checkbox" id="tsOk"> motor desligado ou rodas levantadas, pedal solto</label>
+      <div class="row" style="margin-top:4px">
+        <button id="bTeste" class="key" disabled>Iniciar teste</button>
+      </div>
+      <p class="note" style="margin:10px 0 0" id="tsNota">Leva uns 3 segundos. O relatório aparece aqui.</p>
+      <div id="tsRel"></div>
+      <div id="tsExtra" style="display:none">
+        <div class="prow">
+          <label>tensão no multímetro<em>opcional: meça os 5 V da placa e digite aqui, para corrigir a medição interna desta máquina</em></label>
+          <input id="tsMult" type="text" inputmode="decimal" placeholder="ex. 5,02">
+        </div>
+        <div class="row">
+          <button id="bTsCopia">Copiar relatório</button>
+        </div>
+      </div>
     </div>
   </details>
 
@@ -1099,7 +1138,7 @@ function liberar(on){
    'fKp','fKi','fKd','bAuto','bPidSalvaN','bPidVoltaN',
    'bCraExige','bCraAdd','bCraLer','segP1','segP2','bSegPin','bSegBloq','bSegEsq',
    'swMan','raMax','bMestre','bMestreDel',
-   'bCal0','bCal1','bZpul','bCmp','bCmpFim']
+   'bCal0','bCal1','bZpul','bCmp','bCmpFim','bTeste']
    .forEach(i => $(i).disabled = !on);
 }
 
@@ -1291,6 +1330,7 @@ function processar(l){
   if(l.startsWith('$CFG')){ config(campos(l)); put(l); return; }
   if(l.startsWith('$AT')){ defineFw('novo'); put(l); autoMsg(l); return; }
   if(l.startsWith('$PIN')){ put(l); pinMsg(l); return; }
+  if(l.startsWith('$TS ')){ put(l); tsMsg(l); return; }
   if(l.startsWith('$OK cmp=')){
     put(l);
     const v = l.slice(8);
@@ -1450,6 +1490,7 @@ function config(o){
                                         : 'pela calibração do velocímetro';
   }
   avisoMarcha(o);
+  $('dTeste').style.display = o.ts !== undefined ? '' : 'none';
   if(fw === 'antigo') slidersDosGanhos();
 }
 
@@ -2177,6 +2218,174 @@ window.addEventListener('blur', raSolta);
 window.addEventListener('pagehide', raSolta);
 document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState !== 'visible') raSolta(); });
 $('raMax').addEventListener('change', raMostra);
+
+/* ====================== teste do sistema ====================== */
+/*  O controlador so mede e manda numeros ("$TS ..."); quem decide se e OK,
+ *  aviso ou falha e esta tabela. Para mudar um limite, mude aqui e suba no
+ *  GitHub: nao precisa regravar as placas.
+ *
+ *  Tensoes em mV. A medicao interna do chip pode errar ate ~10% no valor
+ *  absoluto; a DIFERENCA entre duas medidas (servo parado x andando) e
+ *  confiavel. Com o valor do multimetro digitado, o absoluto fica certo.
+ */
+const TS = {
+  vccOk:    [4750, 5250],   // alimentacao boa (com correcao do multimetro)
+  vccAviso: [4500, 5500],   // fora disto e falha
+  folgaSemCal: 250,         // sem correcao, alarga as faixas acima
+  servoSemConsumo: 15,      // queda menor que isto ao mover = servo nao consome
+  servoAlto: 400,           // queda maior que isto ao mover = consumo alto
+  bootCurto: 300,           // queda ao ligar o servo na partida = curto/travado
+  pedalFolga: 60            // pedal solto: ate isto longe do repouso calibrado
+};
+let tsDados = null, tsLinhas = [], tsVccBruto = 0;
+const chaveVcc = ()=> 'limitador-vcc:' + ((dev && dev.name) || 'modulo');
+function tsFator(){ try{ const f = parseFloat(localStorage.getItem(chaveVcc())); return f > 0.8 && f < 1.2 ? f : 0; }catch(e){ return 0; } }
+const mV = v => Math.round(v);
+const volts = mv => (mv/1000).toFixed(2).replace('.',',') + ' V';
+
+$('tsOk').addEventListener('change', ()=>{ if($('tsOk').checked) $('tsNota').textContent = 'Leva uns 3 segundos. O relatório aparece aqui.'; });
+$('bTeste').onclick = ()=>{
+  if(!$('tsOk').checked){ $('tsNota').textContent = 'Confirme antes que o motor está desligado ou as rodas levantadas: o teste move o acelerador.'; return; }
+  if(precisaPin('tsNota')) return;
+  $('tsNota').textContent = 'Testando… não mexa no pedal.';
+  enviar('teste');
+};
+
+function tsMsg(l){
+  const p = l.trim().split(/\s+/), k = p[1];
+  if(k === 'inicio'){ tsDados = {}; $('tsRel').innerHTML = ''; $('tsExtra').style.display = 'none';
+    $('bTeste').disabled = true; $('tsNota').textContent = 'Testando… não mexa no pedal.'; return; }
+  if(k === 'recusado'){ $('tsNota').textContent = 'Recusado: a máquina está andando. Pare a máquina e repita.'; return; }
+  if(k === 'fim'){ $('bTeste').disabled = !chr; $('tsOk').checked = false; tsRelatorio(); return; }
+  if(tsDados) tsDados[k] = p.slice(2);
+}
+
+function tsRelatorio(){
+  const d = tsDados || {}, L = [];
+  const f = tsFator(), cal = f > 0, F = f || 1;
+  const add = (cod, item, res, det, conf)=> L.push({cod, item, res, det, conf: conf || ''});
+
+  /* alimentacao */
+  if(d.vcc){
+    tsVccBruto = +d.vcc[0];
+    const v = tsVccBruto * F, x = cal ? 0 : TS.folgaSemCal;
+    const ok = v >= TS.vccOk[0]-x && v <= TS.vccOk[1]+x, av = v >= TS.vccAviso[0]-x && v <= TS.vccAviso[1]+x;
+    add('E07', 'Alimentação', ok ? 'ok' : av ? 'av' : 'fa',
+        volts(v) + (cal ? ' (corrigida pelo multímetro)' : ' (medição interna, sem correção: pode variar até 0,5 V)'),
+        ok ? '' : 'Regulador de 5 V, bateria, cabos e conexões da alimentação.');
+  }
+  /* motivo do ultimo reinicio */
+  if(d.rst){
+    const b = +d.rst[0];
+    if(b & 4)      add('E08', 'Último reinício', 'av', 'por queda de tensão (a alimentação afundou)', 'Partida derrubando a tensão, mau contato na alimentação, bateria fraca.');
+    else if(b & 8) add('E08', 'Último reinício', 'av', 'pelo watchdog do chip', 'Não deveria acontecer: anote e avise o técnico responsável pelo programa.');
+    else if(b & 2) add('E08', 'Último reinício', 'na', 'pelo botão de reset', '');
+    else if(b & 1) add('E08', 'Último reinício', 'ok', 'ligou normalmente', '');
+    else           add('E08', 'Último reinício', 'na', 'pelo próprio programa (troca de modo, crachá, pré-configuração)', '');
+  }
+  const eletronico = cfg.mode === '3';
+  /* servo na partida */
+  if(d.boot && !eletronico){
+    const q = (+d.boot[0] - +d.boot[1]) * F;
+    if(q > TS.bootCurto) add('E13', 'Servo na partida', 'fa', 'a tensão caiu ' + mV(q) + ' mV ao ligar o servo',
+      'Curto no servo ou no cabo, servo travado. Desligue o servo e compare.');
+    else add('E13', 'Servo na partida', 'ok', 'queda de ' + mV(Math.max(q,0)) + ' mV ao ligar', '');
+  }
+  /* servo em movimento */
+  if(d.srv){
+    if(d.srv[0] === 'x') add('E14', 'Servo em movimento', 'na', 'acelerador eletrônico: não dá para testar sem um fio de retorno da saída', '');
+    else if(d.srv[0] === 'abortado') add('E14', 'Servo em movimento', 'fa', 'teste interrompido: a roda girou ou o freio/alarme ligou',
+      'Pare a máquina, solte o freio e repita. O acelerador foi fechado.');
+    else{
+      const solto = +d.srv[0], seg = +d.srv[1], min = +d.srv[2], q = (solto - min) * F;
+      if(q < TS.servoSemConsumo) add('E14', 'Servo em movimento', 'fa', 'sem consumo ao mover (queda de ' + mV(q) + ' mV)',
+        'Servo desconectado, mau contato no conector ou servo queimado.');
+      else if(q > TS.servoAlto) add('E15', 'Servo em movimento', 'av', 'consumo alto ao mover (queda de ' + mV(q) + ' mV)',
+        'Servo forçando: cabo do acelerador preso, curso ajustado maior que o mecânico, servo gasto.');
+      else add('E14', 'Servo em movimento', 'ok', 'queda de ' + mV(q) + ' mV ao mover (normal)', '');
+    }
+  }
+  /* pedal */
+  if(d.ped){
+    const raw = +d.ped[0], mn = +d.ped[1], mx = +d.ped[2];
+    if(raw < 20)       add('E01', 'Pedal', 'fa', 'sem sinal ou em curto com o GND (leitura ' + raw + ')', 'Fio amarelo, conector e alimentação do sensor do pedal.');
+    else if(raw > 1003) add('E02', 'Pedal', 'fa', 'em curto com os 5 V (leitura ' + raw + ')', 'Fio do pedal encostado no positivo, sensor do pedal.');
+    else if(raw < mn - TS.pedalFolga) add('E03', 'Pedal', 'av', 'abaixo do repouso calibrado (leitura ' + raw + ', repouso ' + mn + ')', 'Recalibre o repouso; sensor com folga ou desgaste.');
+    else if(raw > mn + TS.pedalFolga) add('E03', 'Pedal', 'av', 'acima do repouso (leitura ' + raw + ', repouso ' + mn + ')', 'Solte o pedal e repita. Se continuar, recalibre o repouso.');
+    else add('E01', 'Pedal', 'ok', 'solto, leitura ' + raw + ' (repouso ' + mn + ', fundo ' + mx + ')', '');
+    if(mn === 300 && mx === 921) add('E03', 'Calibração do pedal', 'av', 'ainda é a de fábrica', 'Calibre: pedal solto e "Gravar repouso", pedal no fundo e "Gravar fundo".');
+    else if(mx - mn < 150) add('E03', 'Calibração do pedal', 'av', 'curso calibrado curto (' + (mx - mn) + ')', 'Recalibre pisando até o fundo.');
+  }
+  /* display e leitora */
+  if(d.lcd) add('E09', 'Display', d.lcd[0] === '1' ? 'ok' : 'fa', d.lcd[0] === '1' ? 'respondendo' : 'não responde',
+    d.lcd[0] === '1' ? '' : 'Fios A4/A5, alimentação do display, endereço 0x27 ou 0x3F.');
+  if(d.rfid){
+    const v = d.rfid[0].toUpperCase();
+    if(v === '0' || v === '00' || v === 'FF') add('E10', 'Leitora de crachá', 'fa', 'não responde', 'Cabo da leitora (pinos 9 a 13) e os 3,3 V dela.');
+    else add('E10', 'Leitora de crachá', 'ok', 'respondendo (versão 0x' + v + (v === '91' || v === '92' ? ')' : ', compatível)'), '');
+  }
+  if(d.al) add('E11', 'Entrada de alarme (A2)', d.al[0] === '1' ? 'av' : 'ok', d.al[0] === '1' ? 'ativa agora' : 'desligada',
+    d.al[0] === '1' ? 'Freio acionado? Fio do alarme em curto ou mau contato?' : '');
+  add('E04', 'Sensor de velocidade', 'na', 'não dá para testar parado', 'Andando, confira se a velocidade aparece e os pulsos sobem.');
+  /* configuracao, do ver */
+  const nd = parseFloat(cfg.ndc)||0, dp = parseFloat(cfg.dp)||0, cm = parseFloat(cfg.cmp)||0;
+  if(nd > 0 && dp > 0 && Math.abs(cm - dp*Math.PI/nd) < 0.002)
+    add('E12', 'Velocímetro', 'av', 'não calibrado (usando dentes e diâmetro)', 'Calibre em "Calibrar velocímetro".');
+  if(parseFloat(cfg.base) < 0) add('E12', 'Auto-ajuste', 'av', 'nunca foi feito nesta máquina', 'Rode o auto-ajuste em "Sintonia" e grave.');
+  if(cfg.pinpad === '1') add('E12', 'PIN', 'av', 'ainda é o de fábrica', 'Troque em "Segurança".');
+  if(cfg.cracha === '1' && cfg.ncra === '0') add('E12', 'Crachá', 'fa', 'exige crachá, mas nenhum está cadastrado', 'Cadastre crachás ou desligue a exigência.');
+
+  tsLinhas = L;
+  const nF = L.filter(x=>x.res==='fa').length, nA = L.filter(x=>x.res==='av').length;
+  const rot = {ok:'OK', av:'AVISO', fa:'FALHA', na:'—'};
+  const R = $('tsRel'); R.innerHTML = '';
+  const res = document.createElement('div'); res.className = 'tsResumo';
+  res.innerHTML = '<span class="b-fa"></span><span class="b-av"></span><span class="b-ok"></span>';
+  res.children[0].textContent = nF + (nF === 1 ? ' falha' : ' falhas');
+  res.children[1].textContent = nA + (nA === 1 ? ' aviso' : ' avisos');
+  res.children[2].textContent = L.filter(x=>x.res==='ok').length + ' OK';
+  R.appendChild(res);
+  /* falhas primeiro, depois avisos, depois o resto */
+  const ordem = {fa:0, av:1, ok:2, na:3};
+  L.slice().sort((a,b)=> ordem[a.res]-ordem[b.res]).forEach(x=>{
+    const row = document.createElement('div'); row.className = 'trow';
+    row.innerHTML = '<code></code><div><b></b><small></small><span class="cf"></span></div><span class="badge"></span>';
+    row.querySelector('code').textContent = x.cod;
+    row.querySelector('b').textContent = x.item;
+    row.querySelector('small').textContent = x.det;
+    row.querySelector('.cf').textContent = x.conf ? 'Conferir: ' + x.conf : '';
+    const bd = row.querySelector('.badge'); bd.textContent = rot[x.res]; bd.className = 'badge b-' + x.res;
+    R.appendChild(row);
+  });
+  $('tsExtra').style.display = '';
+  $('tsNota').textContent = 'Teste concluído às ' + new Date().toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'}) +
+    (nF ? '. Comece pelas falhas.' : nA ? '. Sem falhas; veja os avisos.' : '. Tudo certo.');
+}
+
+/* correcao da medicao interna pelo multimetro, guardada por maquina */
+$('tsMult').addEventListener('change', ()=>{
+  const v = parseFloat(String($('tsMult').value).replace(',','.'));
+  if(!(v > 3 && v < 7) || !tsVccBruto){ $('tsNota').textContent = 'Digite a tensão medida em volts, por exemplo 5,02.'; return; }
+  const f = v * 1000 / tsVccBruto;
+  if(f < 0.8 || f > 1.2){ $('tsNota').textContent = 'O valor está longe demais da medição interna: confira o multímetro.'; return; }
+  try{ localStorage.setItem(chaveVcc(), String(f)); }catch(e){}
+  tsRelatorio();
+  $('tsNota').textContent = 'Medição corrigida para esta máquina. O relatório já usa a correção.';
+});
+
+$('bTsCopia').onclick = ()=>{
+  const rot = {ok:'OK', av:'AVISO', fa:'FALHA', na:'--'};
+  const nome = (dev && dev.name) || 'máquina';
+  const txt = 'Teste do sistema - ' + nome + ' - ' + new Date().toLocaleString('pt-BR') + '\n' +
+    tsLinhas.map(x => x.cod + ' ' + rot[x.res] + ' ' + x.item + ': ' + x.det + (x.conf ? ' | Conferir: ' + x.conf : '')).join('\n');
+  const ok = ()=> $('tsNota').textContent = 'Relatório copiado. Cole no WhatsApp ou no e-mail.';
+  const reserva = ()=>{
+    const t = document.createElement('textarea'); t.value = txt; document.body.appendChild(t);
+    t.select(); try{ document.execCommand('copy'); ok(); }catch(e){ $('tsNota').textContent = 'Não consegui copiar neste navegador.'; }
+    t.remove();
+  };
+  try{ navigator.clipboard.writeText(txt).then(ok, reserva); }catch(e){ reserva(); }
+};
 
 /* ====================== eventos ====================== */
 $('link').onclick = async ()=>{
